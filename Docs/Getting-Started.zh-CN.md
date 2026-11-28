@@ -21,7 +21,7 @@ EverSpark Forge 是分布式 AI OS：主机运行控制与编排，Forge 在选�
 在自己的 Windows PowerShell 中执行：
 
 ```powershell
-git clone --branch refactor/distributed-architecture https://github.com/jhinforge/EverSpark-Forge.git
+git clone https://github.com/jhinforge/EverSpark-Forge.git
 cd EverSpark-Forge
 python --version
 .\everspark.cmd archon start
