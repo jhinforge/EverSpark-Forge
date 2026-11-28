@@ -22,7 +22,8 @@
 ```powershell
 git status
 # 工作区干净，或已另行保存自己的修改后：
-git pull --ff-only origin refactor/distributed-architecture
+git switch main
+git pull --ff-only origin main
 .\everspark.cmd archon start
 ```
 

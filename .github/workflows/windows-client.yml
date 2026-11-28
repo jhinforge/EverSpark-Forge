@@ -2,7 +2,7 @@ name: Windows portable client
 on:
   workflow_dispatch:
   push:
-    branches: ["refactor/distributed-architecture"]
+    branches: ["main"]
     paths:
       - "Archon/**"
       - "Legate/**"

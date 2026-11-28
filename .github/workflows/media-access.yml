@@ -2,7 +2,7 @@ name: Media access regression
 on:
   push:
     branches:
-      - "refactor/distributed-architecture"
+      - "main"
     paths:
       - "Aegis/Storage/**"
       - "Archon/**"

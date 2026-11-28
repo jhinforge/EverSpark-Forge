@@ -22,7 +22,8 @@ Stop the running host and execute at the repository root:
 ```powershell
 git status
 # With a clean worktree, or after separately preserving your changes:
-git pull --ff-only origin refactor/distributed-architecture
+git switch main
+git pull --ff-only origin main
 .\everspark.cmd archon start
 ```
 

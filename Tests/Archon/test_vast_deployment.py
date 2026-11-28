@@ -212,7 +212,7 @@ class DeploymentTests(unittest.TestCase):
         creation = provider.calls[-1][2]
         self.assertEqual(creation["runtype"], "ssh_direct")
         self.assertEqual(creation["disk"], 50)
-        self.assertIn("git clone", creation["onstart"])
+        self.assertIn("git clone --branch main --single-branch", creation["onstart"])
         self.assertNotIn("deploy.sh", creation["onstart"])
         self.assertNotIn("env", creation)
         with self.assertRaisesRegex(VastError, "expired"):

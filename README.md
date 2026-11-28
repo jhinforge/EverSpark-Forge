@@ -31,7 +31,7 @@ Fully extract a Windows ZIP and run `EverSpark.exe`. Standard uses installed Web
 Source entry (Windows PowerShell, Python 3.11.9):
 
 ```powershell
-git clone --branch refactor/distributed-architecture https://github.com/jhinforge/EverSpark-Forge.git
+git clone https://github.com/jhinforge/EverSpark-Forge.git
 cd EverSpark-Forge
 .\everspark.cmd archon start
 ```

@@ -12,7 +12,9 @@ EverSpark Forge is a distributed AI OS. The host handles control and orchestrati
 
 Both ZIPs include portable Python; neither requires a separate Python installation. Models, Tailscale, SSH and rclone are not bundled. Choose full when WebView2 is absent. The software is free; GPU rental, bandwidth and third-party model services may incur charges.
 
-Download v0.2.0: [standard ZIP](https://github.com/jhinforge/EverSpark-Forge/releases/download/v0.2.0/EverSpark-Forge-0.2.0-windows-x64-standard.zip) or [full ZIP](https://github.com/jhinforge/EverSpark-Forge/releases/download/v0.2.0/EverSpark-Forge-0.2.0-windows-x64-full.zip). [Release notes and SHA-256 files](https://github.com/jhinforge/EverSpark-Forge/releases/tag/v0.2.0). GitHub's Source code downloads contain source, not the portable Windows client. The current development branch is `refactor/distributed-architecture`. Successful Windows portable client Actions runs provide both ZIPs and SHA-256 files. Actions artifacts are temporary test distribution, not permanent release URLs.
+Download v0.2.0: [standard ZIP](https://github.com/jhinforge/EverSpark-Forge/releases/download/v0.2.0/EverSpark-Forge-0.2.0-windows-x64-standard.zip) or [full ZIP](https://github.com/jhinforge/EverSpark-Forge/releases/download/v0.2.0/EverSpark-Forge-0.2.0-windows-x64-full.zip). [Release notes and SHA-256 files](https://github.com/jhinforge/EverSpark-Forge/releases/tag/v0.2.0). GitHub's Source code downloads contain source, not the portable Windows client. The current development branch is `main`. Successful Windows portable client Actions runs provide both ZIPs and SHA-256 files. Actions artifacts are temporary test distribution, not permanent release URLs.
+
+To boot a new Vast.ai Pod, start Archon from the current main branch or use a Windows client built from that revision. The published v0.2.0 ZIPs still request a retired branch during Pod startup.
 
 Extract the chosen ZIP completely into a writable directory such as `D:\EverSpark-Forge`, then run the EXE. Do not run inside the ZIP. For an Actions artifact, unpack the outer artifact first, then extract its standard or full ZIP. An open window means the host started; generation still requires ready Forges.
 
@@ -21,7 +23,7 @@ Extract the chosen ZIP completely into a writable directory such as `D:\EverSpar
 Run on your Windows computer:
 
 ```powershell
-git clone --branch refactor/distributed-architecture https://github.com/jhinforge/EverSpark-Forge.git
+git clone https://github.com/jhinforge/EverSpark-Forge.git
 cd EverSpark-Forge
 python --version
 .\everspark.cmd archon start

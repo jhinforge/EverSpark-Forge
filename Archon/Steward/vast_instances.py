@@ -118,7 +118,7 @@ class VastInstances:
             f"{{ printf 'failed:package_install\\n' > {status}; exit 1; }}; "
             f"printf 'source_checkout\\n' > {status}; "
             "(if [ ! -d /workspace/EverSpark-Forge/.git ]; then "
-            "git clone --branch refactor/distributed-architecture --single-branch "
+            "git clone --branch main --single-branch "
             "https://github.com/jhinforge/EverSpark-Forge.git /workspace/EverSpark-Forge; fi) || "
             f"{{ printf 'failed:source_checkout\\n' > {status}; exit 1; }}; "
             f"printf 'source_ready\\n' > {status}"

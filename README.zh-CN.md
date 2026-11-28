@@ -31,7 +31,7 @@ Windows ZIP 需要完整解压后运行 `EverSpark.exe`。standard 使用系统 
 源码启动（Windows PowerShell，Python 3.11.9）：
 
 ```powershell
-git clone --branch refactor/distributed-architecture https://github.com/jhinforge/EverSpark-Forge.git
+git clone https://github.com/jhinforge/EverSpark-Forge.git
 cd EverSpark-Forge
 .\everspark.cmd archon start
 ```
