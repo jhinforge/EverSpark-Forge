@@ -65,6 +65,55 @@ class StorageConfigAPITests(unittest.TestCase):
         self.assertTrue((self.root / '.env').exists())
         self.applied.assert_called_once()
 
+    def test_enable_lists_only_buckets_then_save_model_and_backup_paths_independently(self):
+        config = self.server.storage_configuration
+        config.run.return_value = subprocess.CompletedProcess(
+            [], 0, json.dumps([{'Name': 'model', 'IsDir': True}, {'Name': 'backup', 'IsDir': True}]), '')
+        code, imported = self.request('/api/storage/config/import', {'content': '[e2]\ntype=s3\n'})
+        self.assertEqual(code, 200)
+        code, active = self.request('/api/storage/config/save', {
+            'connection': 'e2', 'revision': imported['revision'], 'binary': sys.executable})
+        self.assertEqual(code, 200, active)
+        self.assertTrue(active['enabled'])
+        self.assertEqual(active['buckets'], ['model', 'backup'])
+        self.assertEqual(active['paths']['image_manual'], {})
+        self.assertEqual(active['paths']['backup_remote'], '')
+        config.run.assert_called_once()
+        self.assertEqual(config.run.call_args.args[0][1:3], ['lsjson', 'e2:'])
+
+        path = 'e2:model/xxx/123'
+        code, saved = self.request('/api/storage/config/paths', {
+            'image_manual': {'lora': [path]}, 'concept_manual': []})
+        self.assertEqual(code, 200, saved)
+        self.assertEqual(saved['paths']['image_manual'], {'lora': [path]})
+        self.assertEqual(saved['paths']['backup_remote'], '')
+        code, saved = self.request('/api/storage/config/paths', {'backup_remote': 'e2:backup/forge'})
+        self.assertEqual(code, 200, saved)
+        self.assertEqual(saved['paths']['image_manual'], {'lora': [path]})
+        self.assertEqual(saved['paths']['backup_remote'], 'e2:backup/forge')
+        self.assertEqual(self.request('/api/storage/config/paths', {'backup_remote': 'other:bucket/forge'})[0], 400)
+        self.assertEqual(self.request('/api/storage/config')[1]['paths'], saved['paths'])
+
+    def test_legacy_typed_paths_are_carried_into_the_new_editor(self):
+        _, imported = self.request('/api/storage/config/import', {'content': '[old]\ntype=s3\n'})
+        lora, checkpoint = 'old:model/xxx/123', 'old:model/checkpoints'
+        code, legacy = self.request('/api/storage/config/save', {
+            'revision': imported['revision'], 'binary': sys.executable,
+            'image_sources': [lora, checkpoint], 'image_source_types': {lora: 'lora'}})
+        self.assertEqual(code, 200, legacy)
+        expected = {'lora': [lora], 'checkpoint': [checkpoint]}
+        self.assertEqual(legacy['paths']['image_manual'], expected)
+        _, replacement = self.request('/api/storage/config/import', {'content': '[old]\ntype=s3\n[extra]\ntype=s3\n'})
+        code, active = self.request('/api/storage/config/save', {
+            'revision': replacement['revision'], 'connection': 'extra', 'binary': sys.executable})
+        self.assertEqual(code, 200, active)
+        self.assertEqual(active['paths']['image_manual'], expected)
+        code, paths = self.request('/api/storage/config/paths', {
+            'image_manual': expected, 'concept_manual': []})
+        self.assertEqual(code, 200, paths)
+        self.assertTrue(paths['paths']['explicit_paths'])
+        self.assertEqual(paths['paths']['image_manual'], expected)
+
     def test_selected_runtime_updates_without_rebuilding_bindings(self):
         storage = Mock()
         runtime = SimpleNamespace(server=SimpleNamespace(application=SimpleNamespace(storage=storage)), busy=lambda: False)

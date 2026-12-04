@@ -287,6 +287,10 @@
               </div>
               <button class="ghost-button" id="refreshBackupButton" type="button">Scan changes</button>
             </div>
+            <form class="backup-actions" id="backupDestinationForm">
+              <label>Data backup destination <input id="dataBackupPath" placeholder="e2:bucket/everspark-backups"></label>
+              <button class="secondary-button" type="submit">Save backup destination</button>
+            </form>
             <div class="backup-actions">
               <label><input id="backupMemory" type="checkbox"> Save a new Memory database snapshot</label>
               <button class="secondary-button" id="startBackupButton" type="button">Upload selected</button>
@@ -656,52 +660,42 @@
                 <label>Executable path <input id="rcloneExecutable" placeholder="C:\rclone\rclone.exe"></label>
                 <p class="section-copy">Leave empty to detect rclone automatically.</p>
               </details>
-              <div id="cloudDirectoryPicker" class="hidden">
-                <div class="cloud-picker-controls">
-                  <label>Connection <select id="cloudRemoteSelect"></select></label>
-                  <button class="ghost-button" id="browseCloudRoot" type="button">Browse connection</button>
-                  <button class="ghost-button" id="cloudDirectoryUp" type="button">Parent directory</button>
-                </div>
-                <p id="cloudBrowserPath" class="cloud-browser-path"></p>
-                <div class="cloud-directory-actions">
-                  <button class="secondary-button" id="addImageDirectory" type="button">Use for image models</button>
-                  <button class="secondary-button" id="setConceptDirectory" type="button">Use for Concept models</button>
-                </div>
-                <div id="cloudDirectoryList" class="cloud-directory-list"></div>
-                <h4>Image model directories</h4><div id="cloudImageSources" class="cloud-source-list"></div>
-                <h4>Concept model directory</h4><p id="cloudConceptSource" class="cloud-browser-path"></p>
-                <button class="ghost-button" id="clearConceptDirectory" type="button">Remove</button>
-                <p class="section-copy">Select a model library or a category folder such as checkpoints, loras or vae. For custom folder names, choose the model type beside the selected path.</p>
-                <p class="section-copy">Select at least one model directory. Image and Concept directories are independent.</p>
+              <div id="cloudConnectionControls" class="backup-actions hidden">
+                <label>Connection <select id="cloudRemoteSelect"></select></label>
                 <button class="primary-button" id="saveCloudConfiguration" type="button">Validate and enable</button>
               </div>
               <p id="cloudConfigurationMessage" role="status" aria-live="polite"></p>
             </div>
           </div>
           <div class="storage-panel hidden" data-cloud-storage>
-            <details class="ui-details"><summary>Advanced directory mappings</summary>
-            <div class="storage-heading">
-              <div>
-                <p class="section-kicker">REMOTE PATHS</p>
-                <h3>Directory mappings</h3>
-                <p class="section-copy">Automatic discovery searches model folders within the configured remotes. Add manual source directories when names differ. Upload targets must be writable physical remotes, not a union.</p>
-              </div>
-            </div>
+            <h3>Model directories</h3>
+            <p class="section-copy">Each model type uses the same directories for scans and uploads. Enter one remote:bucket/path per line or choose a folder below.</p>
             <form id="remotePathsForm" class="remote-path-form">
-              <label>Checkpoint source <input data-path-kind="checkpoint" data-path-field="source" placeholder="r2-assets:bucket/custom-checkpoints"></label>
-              <label>Checkpoint upload target <input data-path-kind="checkpoint" data-path-field="upload" placeholder="r2-assets:bucket/models/checkpoints"></label>
-              <label>Diffusion source <input data-path-kind="diffusion_model" data-path-field="source" placeholder="r2-assets:bucket/custom-diffusion"></label>
-              <label>Diffusion upload target <input data-path-kind="diffusion_model" data-path-field="upload" placeholder="r2-assets:bucket/models/diffusion_models"></label>
-              <label>LoRA source <input data-path-kind="lora" data-path-field="source" placeholder="r2-assets:bucket/custom-loras"></label>
-              <label>LoRA upload target <input data-path-kind="lora" data-path-field="upload" placeholder="r2-assets:bucket/models/loras"></label>
-              <label>VAE source <input data-path-kind="vae" data-path-field="source" placeholder="r2-assets:bucket/custom-vae"></label>
-              <label>VAE upload target <input data-path-kind="vae" data-path-field="upload" placeholder="r2-assets:bucket/models/vae"></label>
-              <label>Ollama/GGUF source <input id="conceptSourcePath" placeholder="r2-assets:bucket/llms"></label>
-              <label>GGUF upload target <input id="conceptUploadPath" placeholder="r2-assets:bucket/everspark-gguf"></label>
-              <label>Data backup target <input id="dataBackupPath" placeholder="Default: bucket/everspark-backups"></label>
-              <button class="secondary-button" type="submit">Save mapping and scan</button>
+              <label>Checkpoint <textarea rows="2" data-path-kind="checkpoint" placeholder="e2:bucket/checkpoints"></textarea></label>
+              <label>Diffusion model <textarea rows="2" data-path-kind="diffusion_model" placeholder="e2:bucket/diffusion_models"></textarea></label>
+              <label>LoRA <textarea rows="2" data-path-kind="lora" placeholder="e2:bucket/loras"></textarea></label>
+              <label>VAE <textarea rows="2" data-path-kind="vae" placeholder="e2:bucket/vae"></textarea></label>
+              <label>Ollama/GGUF <textarea rows="2" data-path-kind="concept_model" placeholder="e2:bucket/llms"></textarea></label>
+              <button class="secondary-button" type="submit">Save model directories</button>
             </form>
-            </details>
+            <div class="cloud-picker-controls">
+              <label>Connection <select id="cloudBrowseRemote"></select></label>
+              <button class="ghost-button" id="browseCloudRoot" type="button">List buckets</button>
+              <button class="ghost-button" id="cloudDirectoryUp" type="button" disabled>Parent directory</button>
+            </div>
+            <p id="cloudBrowserPath" class="cloud-browser-path"></p>
+            <div id="cloudDirectoryList" class="cloud-directory-list"></div>
+            <div class="cloud-directory-actions">
+              <label>Model type <select id="cloudPathKind">
+                <option value="checkpoint">Checkpoint</option>
+                <option value="diffusion_model">Diffusion model</option>
+                <option value="lora">LoRA</option>
+                <option value="vae">VAE</option>
+                <option value="concept_model">Ollama/GGUF</option>
+              </select></label>
+              <button class="secondary-button" id="useCloudDirectory" type="button" disabled>Use this folder</button>
+            </div>
+            <p id="cloudDirectoryMessage" role="status" aria-live="polite"></p>
           </div>
 </div>
           <div class="settings-tab-panel" id="pluginsSettingsView" data-settings-panel="plugins" role="tabpanel" aria-labelledby="settingsPluginsTab">

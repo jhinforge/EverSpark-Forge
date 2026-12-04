@@ -61,24 +61,23 @@ case "$storage_backend" in
     core_ok doctor.storage.local "Local storage backend is active"
     ;;
   rclone)
-    if ! core_command_exists rclone; then
+    rclone_binary="${RCLONE_BIN:-rclone}"
+    if ! core_command_exists "$rclone_binary"; then
       core_error doctor.storage.command "rclone storage is enabled but rclone is unavailable"
       errors=$((errors + 1))
     fi
     check_value RCLONE_CONFIG
-    check_value IMAGE_FORGE_RCLONE_REMOTE
-    check_value CONCEPT_FORGE_RCLONE_REMOTE
     if [ -n "${RCLONE_CONFIG:-}" ] && [ ! -f "$RCLONE_CONFIG" ]; then
       core_error doctor.storage.config "rclone config file does not exist" "path=$RCLONE_CONFIG"
       errors=$((errors + 1))
     fi
-    if core_command_exists rclone && [ -f "${RCLONE_CONFIG:-}" ]; then
+    if core_command_exists "$rclone_binary" && [ -f "${RCLONE_CONFIG:-}" ]; then
       for remote_variable in IMAGE_FORGE_RCLONE_REMOTE CONCEPT_FORGE_RCLONE_REMOTE; do
         remote_path="${!remote_variable:-}"
         if [ -z "$remote_path" ]; then
           continue
         fi
-        if rclone lsf "$remote_path" --max-depth 1 --config "$RCLONE_CONFIG" >/dev/null 2>&1; then
+        if "$rclone_binary" lsf "$remote_path" --max-depth 1 --config "$RCLONE_CONFIG" >/dev/null 2>&1; then
           core_ok doctor.storage.remote "Remote model root is accessible" \
             "variable=$remote_variable" "remote=$remote_path"
         else

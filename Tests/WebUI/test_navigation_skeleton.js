@@ -144,7 +144,7 @@ test('Resources contains every download and remote model control, leaving config
     assert.ok(!config.includes(`id="${id}"`),id);
     assert.equal([...html.matchAll(new RegExp(`id="${id}"`,'g'))].length,1,id);
   }
-  for(const id of ['cloudConfigurationPanel','rcloneConfigFile','rcloneExecutable','remotePathsForm','conceptUploadPath','dataBackupPath']) {
+  for(const id of ['cloudConfigurationPanel','rcloneConfigFile','rcloneExecutable','remotePathsForm','cloudBrowseRemote','cloudPathKind']) {
     assert.ok(config.includes(`id="${id}"`),id);
     assert.ok(!resources.includes(`id="${id}"`),id);
   }
@@ -177,7 +177,7 @@ test('Settings retains unique configuration IDs, while all backup operations bel
     assert.ok(settings.includes(`id="${id}"`),id);
     assert.equal([...html.matchAll(new RegExp(`id="${id}"`,'g'))].length,1,id);
   }
-  for(const id of ['localDataPanel','downloadDataButton','restoreDataButton','backupPanel','backupMemory','restorePointSelect','startRestoreButton']) {
+  for(const id of ['localDataPanel','downloadDataButton','restoreDataButton','backupPanel','backupDestinationForm','dataBackupPath','backupMemory','restorePointSelect','startRestoreButton']) {
     assert.ok(!settings.includes(`id="${id}"`),id);
     assert.ok(assets.includes(`id="${id}"`),id);
   }

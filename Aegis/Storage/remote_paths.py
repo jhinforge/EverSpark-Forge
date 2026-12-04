@@ -44,7 +44,7 @@ class RemotePathMap:
         return {}
 
     def save(self, value: dict[str, Any]) -> dict[str, Any]:
-        if not isinstance(value, dict) or set(value) - {"image_manual", "concept_manual", "image_upload", "concept_upload", "backup_remote", "image_source_types"}:
+        if not isinstance(value, dict) or set(value) - {"image_manual", "concept_manual", "image_upload", "concept_upload", "backup_remote", "image_source_types", "explicit_paths"}:
             raise StorageError("Invalid remote mapping")
         images = value.get("image_manual", {})
         uploads = value.get("image_upload", {})
@@ -54,6 +54,10 @@ class RemotePathMap:
                 or not isinstance(concept, list)):
             raise StorageError("Invalid model directory mapping")
         normalized = {"image_manual": {}, "concept_manual": [], "image_upload": {}}
+        if "explicit_paths" in value:
+            if not isinstance(value["explicit_paths"], bool):
+                raise StorageError("Invalid model directory mode")
+            normalized["explicit_paths"] = value["explicit_paths"]
         source_types = value.get("image_source_types", {})
         if not isinstance(source_types, dict) or len(source_types) > 8:
             raise StorageError("Invalid image source types")
@@ -110,39 +114,31 @@ class RemotePathMap:
                 for raw in upstreams]
 
     def backup_root(self) -> str:
-        manual = self.read().get("backup_remote")
-        configured = manual or ""
-        if not configured:
-            # An explicit environment value keeps priority over the default.
-            configured = getattr(self.settings, "backup_remote", "")
-        if configured:
-            return self.writable(configured)
-        sources = self.sources(self.settings.image_remote or self.settings.concept_remote)
-        if not sources:
-            raise StorageError("Set a writable backup directory")
-        source = sources[0]
-        remote, path = source.split(":", 1)
-        bucket = path.split("/", 1)[0]
-        if not bucket:
-            raise StorageError("Set a backup directory inside a writable bucket")
-        return self.writable(f"{remote}:{bucket}/everspark-backups")
+        configured = self.read().get("backup_remote") or self.settings.backup_remote
+        return self.writable(configured) if configured else ""
 
-    def concept_upload_root(self) -> str:
-        manual = self.read().get("concept_upload")
-        if manual:
-            return self.writable(manual)
-        remote, path = self.backup_root().split(":", 1)
-        return f"{remote}:{path.split('/', 1)[0]}/everspark-gguf"
+    def concept_upload_roots(self) -> list[str]:
+        mapping = self.read()
+        if mapping.get("explicit_paths"):
+            return [self.writable(root) for root in mapping.get("concept_manual", [])]
+        if mapping.get("concept_upload"):
+            return [self.writable(mapping["concept_upload"])]
+        backup = self.backup_root()
+        if backup:
+            remote, path = backup.split(":", 1)
+            return [f"{remote}:{path.split('/', 1)[0]}/everspark-gguf"]
+        return self.sources(self.settings.concept_remote)
 
     def image_roots(self, client) -> dict[str, list[str]]:
         roots: dict[str, list[str]] = {kind: [] for kind in IMAGE_KINDS}
         self.unclassified_sources = []
-        if not self.settings.image_remote:
+        mapping = self.read()
+        for kind, values in mapping.get("image_manual", {}).items():
+            roots[kind] = list(dict.fromkeys(values))
+        if mapping.get("explicit_paths"):
             return roots
         sources = self.sources(self.settings.image_remote)
-        mapping = self.read()
         source_types = mapping.get("image_source_types", {})
-        self.unclassified_sources = []
         for source in sources:
             kind = source_types.get(source)
             if kind is None:
@@ -171,20 +167,15 @@ class RemotePathMap:
                                 roots[kind].append(root)
             if not classified:
                 self.unclassified_sources.append(source)
-        for kind, values in mapping.get("image_manual", {}).items():
-            for root in values:
-                if root not in roots[kind]:
-                    roots[kind].append(root)
         return roots
 
     def concept_roots(self, client) -> tuple[list[str], list[str]]:
         native, gguf = [], []
-        if not self.settings.concept_remote:
-            return native, gguf
-        sources = [*self.sources(self.settings.concept_remote), *self.read().get("concept_manual", [])]
+        mapping = self.read()
+        explicit = mapping.get("explicit_paths")
+        legacy = [] if explicit else self.sources(self.settings.concept_remote)
+        sources = dict.fromkeys([*legacy, *mapping.get("concept_manual", [])])
         for source in sources:
-            if source in native:
-                continue
             paths = client.list_files(source, recursive=True, max_depth=6, exclude_blobs=True)
             for path in paths:
                 if not safe_relative(path):
@@ -194,14 +185,16 @@ class RemotePathMap:
                     root = f"{source}/{'/'.join(parts[:parts.index('manifests')])}".rstrip("/")
                     if root not in native:
                         native.append(root)
-                if path.lower().endswith(".gguf"):
+                if not explicit and path.lower().endswith(".gguf"):
                     root = f"{source}/{'/'.join(parts[:-1])}".rstrip("/")
                     if root not in gguf:
                         gguf.append(root)
-            if source in self.sources(self.settings.concept_remote) and source not in native:
+            if source in legacy and source not in native:
                 native.append(source)
             if source not in gguf:
                 gguf.append(source)
-        if self.concept_upload_root() not in gguf:
-            gguf.append(self.concept_upload_root())
+        if not explicit and sources:
+            for root in self.concept_upload_roots():
+                if root not in gguf:
+                    gguf.append(root)
         return native, gguf

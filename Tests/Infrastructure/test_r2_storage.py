@@ -159,7 +159,7 @@ class R2StorageTests(unittest.TestCase):
                 self.assertTrue(listed)
                 unwanted = 'ollama-forge' if role == 'image' else 'comfyui-assets'
                 self.assertTrue(all(unwanted not in path for path in listed))
-                with self.assertRaisesRegex(StorageError, 'selected Forge'):
+                with self.assertRaisesRegex(StorageError, 'selected model type'):
                     manager.start_pull('concept_model' if role == 'image' else 'checkpoint', 'unused')
 
     def test_explicit_binary_is_used_and_missing_binary_is_actionable(self):

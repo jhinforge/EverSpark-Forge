@@ -13,15 +13,13 @@
 1. 打开 **设置 → 云端存储配置 → 启用云端存储**。
 2. 选择自己的 `rclone.conf`，点击 **导入连接**；无需同时提交 `.env` 或 Cloudflare 凭据。
 3. 主机找不到 rclone 时填写实际程序位置，例如 `C:\rclone\rclone.exe`。客户端不附带 rclone。
-4. 选择连接并浏览目录，用 **设为图片模型目录** 或 **设为 Concept 模型目录**保存选择。图片可选多个来源。
-5. 至少选择一种模型目录，再点 **验证并启用**。两种目录独立；没有配置的一类不扫描，可以移除已有 Concept 目录。
-6. 返回 **资源**扫描模型，选择资源和对应 Forge 节点后拉取。传输在节点执行，不先下载到主机。
+4. 选择已导入的连接，点击 **验证并启用**。EverSpark 通过列出桶来验证连接。
+5. 在 **模型目录** 中，按类型浏览选择目录，或每行输入一个 `连接:桶/路径`，然后保存。每种模型的扫描和上传共用这些目录。系统只扫描已配置的路径。
+6. 返回 **资源**，选择远端模型和对应的 Forge 节点后拉取。模型由节点直接从远端下载。
 
-图片目录可以是模型库根目录，也可以是 checkpoints、loras、vae 等分类目录；自定义目录名称需指定模型类型。不要假定系统一定再追加一层 `checkpoints`。Ollama 原生模型目录通常包含 `manifests` 和 `blobs`；独立 GGUF 也支持扫描。
+例如，在 **LoRA** 下填写 `e2-tokyo:model/xxx/123`，LoRA 就在该路径扫描和上传。Ollama 原生模型可配置到含有 `manifests` 和 `blobs` 的目录，Concept 模型上传支持本地 GGUF 文件。
 
-例如，图片来源可选 `r2-assets:comfyui-assets/models_cold`，Concept 可选 `r2-assets:ollama-forge/.ollama/models`；这些只是结构示例，需要改成自己的 remote 和路径。多个图片来源会生成只读 union，上传需选择实际可写目录。
-
-备份目的地与模型来源不是同一概念。可单独设置 `EVERSPARK_BACKUP_REMOTE`；未设置时按已配置的图片或 Concept 来源推导备份前缀。扫描不会自动备份，只读模型来源也不代表可写备份。
+第一次备份数据之前，在 **资源 → 数据管理 / 备份** 填写目标，例如 `e2-tokyo:model/everspark-backups`。命令行用户可以设置 `EVERSPARK_BACKUP_REMOTE` 作为默认值。目标留空时，模型仍可传输，远端数据备份暂不可用。
 
 ## 私人配置与源码导入
 

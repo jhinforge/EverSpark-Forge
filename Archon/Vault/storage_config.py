@@ -15,7 +15,8 @@ from .import_config import parse_env, _render_env, _atomic_write
 MANAGED = 'everspark-ui-image-models'
 KEYS = ('EVERSPARK_STORAGE_BACKEND', 'RCLONE_CONFIG', 'RCLONE_BIN',
         'IMAGE_FORGE_RCLONE_REMOTE', 'CONCEPT_FORGE_RCLONE_REMOTE')
-IMAGE_TYPES = {'checkpoint', 'diffusion_model', 'lora', 'vae'}
+IMAGE_TYPES = {'checkpoint': 'checkpoints', 'diffusion_model': 'diffusion_models',
+               'lora': 'loras', 'vae': 'vae'}
 
 
 def parse_rclone(text):
@@ -65,13 +66,82 @@ class StorageConfiguration:
                 parser = parse_rclone(text)
                 remotes = [{'name': s, 'type': parser.get(s, 'type')} for s in parser.sections() if source == self.draft or s != selected.get('managed_remote')]
                 revision = hashlib.sha256(text.encode()).hexdigest()
-            enabled = values['EVERSPARK_STORAGE_BACKEND'] == 'rclone' and bool(active and active.is_file()) and bool(values['IMAGE_FORGE_RCLONE_REMOTE'] or values['CONCEPT_FORGE_RCLONE_REMOTE'])
+            enabled = values['EVERSPARK_STORAGE_BACKEND'] == 'rclone' and bool(active and active.is_file())
             # Existing CLI configuration remains usable without re-importing credentials.
             if not selected:
                 selected = {'image_sources': [values['IMAGE_FORGE_RCLONE_REMOTE']] if values['IMAGE_FORGE_RCLONE_REMOTE'] else [],
                             'concept_source': values['CONCEPT_FORGE_RCLONE_REMOTE']}
+            active_remotes = []
+            active_revision = ''
+            if enabled:
+                active_text = active.read_text(encoding='utf-8-sig')
+                active_parser = parse_rclone(active_text)
+                active_revision = hashlib.sha256(active_text.encode()).hexdigest()
+                active_remotes = [name for name in active_parser.sections() if active_parser.get(name, 'type') != 'union']
+            mapping = self.read_mapping(active) if enabled else {}
+            env_path = self.root / '.env'
+            env_backup = parse_env(env_path).get('EVERSPARK_BACKUP_REMOTE', '') if env_path.is_file() else ''
+            explicit = mapping.get('explicit_paths', False)
+            images = dict(mapping.get('image_manual', {}))
+            concept = mapping.get('concept_manual', [])
+            if enabled and not explicit:
+                types = {directory: kind for kind, directory in IMAGE_TYPES.items()}
+                for path in selected.get('image_sources', []):
+                    leaf = path.split(':', 1)[-1].rstrip('/').rsplit('/', 1)[-1].casefold()
+                    kind = mapping.get('image_source_types', {}).get(path) or types.get(leaf)
+                    if kind:
+                        images[kind] = list(dict.fromkeys([*images.get(kind, []), path]))
+                if selected.get('concept_source'):
+                    concept = list(dict.fromkeys([selected['concept_source'], *concept]))
             return {'enabled': enabled, 'imported': bool(remotes), 'remotes': remotes,
-                    'revision': revision, 'selection': selected, 'binary': values['RCLONE_BIN']}
+                    'revision': revision, 'selection': selected, 'binary': values['RCLONE_BIN'],
+                    'active_remotes': active_remotes, 'active_revision': active_revision,
+                    'paths': {'image_manual': images, 'concept_manual': concept,
+                              'backup_remote': mapping.get('backup_remote') or os.environ.get('EVERSPARK_BACKUP_REMOTE', env_backup),
+                              'explicit_paths': explicit}}
+
+    @staticmethod
+    def read_mapping(config):
+        path = config.with_name('model_paths.json')
+        mapping = json.loads(path.read_text(encoding='utf-8')) if path.is_file() else {}
+        if not isinstance(mapping, dict):
+            raise ValueError('Invalid saved directory mappings')
+        return mapping
+
+    def save_paths(self, body):
+        with self.lock, self.guard():
+            values = self.values()
+            if not self.status()['enabled']:
+                raise ValueError('Enable cloud storage before configuring paths')
+            active = Path(values['RCLONE_CONFIG'])
+            parser = parse_rclone(active.read_text(encoding='utf-8-sig'))
+            mapping = self.read_mapping(active)
+
+            def directory(path):
+                remote, relative = self.validate_path(path, parser).split(':', 1)
+                if not relative or parser.get(remote, 'type') == 'union':
+                    raise ValueError('Choose a directory in a bucket on an imported connection')
+                return f'{remote}:{relative}'
+
+            def directories(paths):
+                if not isinstance(paths, list) or len(paths) > 10:
+                    raise ValueError('Specify up to 10 paths per model type')
+                return list(dict.fromkeys(directory(path) for path in paths))
+
+            if set(body) == {'backup_remote'}:
+                path = body['backup_remote']
+                mapping['backup_remote'] = '' if path == '' else directory(path)
+            elif set(body) == {'image_manual', 'concept_manual'}:
+                images = body['image_manual']
+                if not isinstance(images, dict) or set(images) - set(IMAGE_TYPES):
+                    raise ValueError('Invalid model directory mapping')
+                mapping.update(explicit_paths=True,
+                               image_manual={kind: directories(paths) for kind, paths in images.items()},
+                               concept_manual=directories(body['concept_manual']))
+            else:
+                raise ValueError('Invalid remote mapping')
+            _atomic_write(active.with_name('model_paths.json'), json.dumps(mapping).encode())
+            return self.status()
 
     def import_file(self, text):
         parse_rclone(text)
@@ -123,16 +193,24 @@ class StorageConfiguration:
 
     def browse(self, body):
         with self.lock:
-            source = self.source(body.get('revision'))
-            parser = parse_rclone(source.read_text(encoding='utf-8'))
+            if body.get('active') is True:
+                status = self.status()
+                if not status['enabled'] or body.get('revision') != status['active_revision']:
+                    raise ValueError('Configuration changed; reload before saving')
+                source = Path(self.values()['RCLONE_CONFIG'])
+            else:
+                source = self.source(body.get('revision'))
+            parser = parse_rclone(source.read_text(encoding='utf-8-sig'))
             path = self.validate_path(body.get('path'), parser)
             return {'path': path, 'directories': self.listing(source, path, str(body.get('binary', '')).strip())}
 
     def save(self, body):
         with self.lock:
             source = self.source(body.get('revision'))
-            text = source.read_text(encoding='utf-8')
+            text = source.read_text(encoding='utf-8-sig')
             parser = parse_rclone(text)
+            if 'connection' in body:
+                return self.activate(body, source, text, parser)
             images = body.get('image_sources', [])
             if not isinstance(images, list) or len(images) > 8:
                 raise ValueError('Select at most eight image model directories')
@@ -182,25 +260,63 @@ class StorageConfiguration:
             self.commit(values, text, selected)
             return self.status()
 
-    def commit(self, values, text, selected):
-        with self.guard():
-            self._commit(values, text, selected)
+    def activate(self, body, source, text, parser):
+        connection = body['connection']
+        if not isinstance(connection, str) or connection not in parser.sections() or parser.get(connection, 'type') == 'union':
+            raise ValueError('Select an imported storage connection')
+        binary = self.executable(str(body.get('binary', '')).strip())
+        buckets = self.listing(source, connection + ':', binary)
+        previous = self.values()
+        previous_status = self.status()
+        selected = dict(previous_status['selection'], connection=connection)
+        active = Path(previous['RCLONE_CONFIG']) if previous['RCLONE_CONFIG'] else None
+        mapping = self.read_mapping(active) if active else {}
+        image = previous['IMAGE_FORGE_RCLONE_REMOTE'] if previous_status['enabled'] else ''
+        concept = previous['CONCEPT_FORGE_RCLONE_REMOTE'] if previous_status['enabled'] else ''
+        if source == self.draft and active and active.is_file():
+            managed = selected.get('managed_remote')
+            if managed and image == managed + ':':
+                old = parse_rclone(active.read_text(encoding='utf-8-sig'))
+                if old.has_section(managed):
+                    upstreams = old.get(managed, 'upstreams')
+                    name = managed
+                    suffix = 1
+                    while name in parser:
+                        name = f'{managed}-{suffix}'
+                        suffix += 1
+                    text = text.rstrip() + f'\n\n[{name}]\ntype = union\nupstreams = {upstreams}\nsearch_policy = epall\n'
+                    image = name + ':'
+                    selected['managed_remote'] = name
+        if len(text.encode('utf-8')) > 45000:
+            raise ValueError('Generated rclone configuration exceeds 45 KB')
+        if not image and not concept:
+            mapping['explicit_paths'] = True
+        destination = self.directory / 'rclone.conf'
+        values = {'EVERSPARK_STORAGE_BACKEND': 'rclone', 'RCLONE_CONFIG': str(destination),
+                  'RCLONE_BIN': binary, 'IMAGE_FORGE_RCLONE_REMOTE': image,
+                  'CONCEPT_FORGE_RCLONE_REMOTE': concept}
+        self.commit(values, text, selected, mapping)
+        return {**self.status(), 'buckets': buckets}
 
-    def _commit(self, values, text, selected):
+    def commit(self, values, text, selected, mapping=None):
+        with self.guard():
+            self._commit(values, text, selected, mapping)
+
+    def _commit(self, values, text, selected, mapping):
         # Retain every unrelated environment value and original rclone connection.
         env_path = self.root / '.env'
         env = parse_env(env_path) if env_path.is_file() else {}
         env.update(values)
         mapping_path = self.directory / 'model_paths.json'
-        mapping = json.loads(mapping_path.read_text(encoding='utf-8')) if mapping_path.exists() else {}
-        if not isinstance(mapping, dict):
-            raise ValueError('Invalid saved directory mappings')
-        previous_selection = self.status()['selection']
-        if previous_selection.get('image_sources') != selected['image_sources']:
-            mapping['image_manual'] = {}
-        if previous_selection.get('concept_source') != selected['concept_source']:
-            mapping['concept_manual'] = []
-        mapping['image_source_types'] = selected.get('image_source_types', {})
+        if mapping is None:
+            mapping = self.read_mapping(self.directory / 'rclone.conf')
+            previous_selection = self.status()['selection']
+            if previous_selection.get('image_sources') != selected['image_sources']:
+                mapping['image_manual'] = {}
+            if previous_selection.get('concept_source') != selected['concept_source']:
+                mapping['concept_manual'] = []
+            mapping.update(image_source_types=selected.get('image_source_types', {}))
+            mapping.pop('explicit_paths', None)
         paths = [self.directory / 'rclone.conf', env_path, self.selection, mapping_path]
         previous = {p: p.read_bytes() if p.exists() else None for p in paths}
         old_env = {key: os.environ.get(key) for key in values}

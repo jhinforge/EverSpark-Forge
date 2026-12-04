@@ -85,6 +85,46 @@ class BackupUploadTests(unittest.TestCase):
                 self.assertEqual(result["progress"]["total"], 4)
                 self.assertEqual(manager.client.remote["r:backup/outputs/last.png"], b"LAST")
 
+    def test_models_use_scan_paths_without_a_data_backup_destination(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            config_file = root / "rclone.conf"
+            config_file.write_text("[e2]\ntype = s3\n")
+            database = root / "memory.db"
+            database.touch()
+            config = {"storage": {"backend": "rclone", "rclone": {"config_file": str(config_file)}},
+                      "memory": {"database": str(database)}}
+            image = root / "image/loras/nested/new.safetensors"
+            image.parent.mkdir(parents=True)
+            image.write_bytes(b"model")
+            with patch("backup_manager.REPO_ROOT", root):
+                manager = BackupManager(config)
+                manager.settings = replace(manager.settings, image_root=root / "image")
+                manager.client = FakeRclone()
+                manager.paths.save({
+                    "explicit_paths": True,
+                    "image_manual": {"lora": ["e2:model/xxx/123"]},
+                    "image_upload": {"lora": "e2:model/old-upload"},
+                    "concept_manual": ["e2:model/llms"],
+                })
+                name = "models/image/loras/nested/new.safetensors"
+                target = "e2:model/xxx/123/nested/new.safetensors"
+                resources = manager.resources()
+                self.assertEqual(resources["remote"], "")
+                self.assertEqual(resources["files"][0]["targets"], [target])
+                self.assertEqual(manager._targets("models/concept/new.gguf"), ["e2:model/llms/new.gguf"])
+                self.assertEqual(manager.restore_points(), [])
+                with self.assertRaisesRegex(StorageError, "data backup destination"):
+                    manager.start([], memory=True)
+                started = manager.start([name])
+                for _ in range(100):
+                    result = manager.job(started["job_id"])
+                    if result["status"] in {"completed", "failed"}:
+                        break
+                    time.sleep(.01)
+                self.assertEqual(result["status"], "completed", result["error"])
+                self.assertEqual(manager.client.remote, {target: b"model"})
+
     def test_union_upload_requires_physical_target_and_does_not_overwrite(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)

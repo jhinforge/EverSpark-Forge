@@ -284,7 +284,7 @@ class RequestHandler(BaseHTTPRequestHandler):
             "/api/subjects/compile": "/subjects/compile",
         }
         try:
-            if path in {"/api/storage/config/import", "/api/storage/config/browse", "/api/storage/config/save"}:
+            if path in {"/api/storage/config/import", "/api/storage/config/browse", "/api/storage/config/save", "/api/storage/config/paths"}:
                 self._storage_configuration(path.rsplit("/", 1)[-1])
                 return
             if path in {"/api/nodes/bandwidth", "/api/forge-bindings", "/api/machines/vast/credential", "/api/machines/vast/credential/remove",
@@ -498,6 +498,8 @@ class RequestHandler(BaseHTTPRequestHandler):
                     result = service.import_file(body.get("content"))
                 elif action == "browse":
                     result = service.browse(body)
+                elif action == "paths":
+                    result = service.save_paths(body)
                 else:
                     result = service.save(body)
             self._json(200, {"ok": True, **result})

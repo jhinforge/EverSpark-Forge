@@ -13,15 +13,13 @@ The adapter uses OpenAI Compatible Chat Completions. Selected upstream errors ca
 1. Open **Settings → Cloud storage configuration → Enable cloud storage**.
 2. Choose your `rclone.conf` and **Import connection**. No `.env` or Cloudflare credential is required for this UI workflow.
 3. If rclone cannot be found, enter its actual path, for example `C:\rclone\rclone.exe`. It is not bundled in the client.
-4. Browse a connection and choose **Use for image models** or **Use for Concept models**. Images support multiple sources.
-5. Select at least one model directory, then **Validate and enable**. The two roles are independent; unconfigured roles are not scanned. An existing Concept selection can be removed.
-6. Return to **Resources**, scan and select models, then pull to the corresponding Forge Node. Transfers execute on the Node rather than staging models on the host.
+4. Select an imported connection and click **Validate and enable**. EverSpark checks the connection by listing its buckets.
+5. Under **Model directories**, browse a bucket or enter `remote:bucket/path` for each model type you use. Enter one path per line, then save. EverSpark scans these paths and offers them as upload destinations for that type. Only configured directories are scanned.
+6. In **Resources**, select a remote model and pull it to its Forge Node. The Node downloads directly from storage.
 
-An image path may be a library root or a category such as checkpoints, loras or vae. Choose the model type for custom category names. Do not assume another `checkpoints` level is always appended. Native Ollama directories normally contain `manifests` and `blobs`; independent GGUF files are also discoverable.
+For example, enter `e2-tokyo:model/xxx/123` under **LoRA** to use that exact path for both scanning and uploading LoRAs. For native Ollama models, use a directory containing `manifests` and `blobs`. Concept model uploads support local GGUF files.
 
-Example structures are `r2-assets:comfyui-assets/models_cold` and `r2-assets:ollama-forge/.ollama/models`. Substitute your own remotes and paths. Multiple image sources create a read-only union; uploads require a real writable destination.
-
-Backup destinations differ from model sources. Set `EVERSPARK_BACKUP_REMOTE` explicitly if needed; otherwise the configured image or Concept source determines the backup prefix. Scanning is not automatic backup, and a readable source need not be writable.
+Before your first data backup, set a destination in **Resources → Data management / Backup**, such as `e2-tokyo:model/everspark-backups`. CLI users can set `EVERSPARK_BACKUP_REMOTE` as the default. Without a destination, model transfers remain available and remote data backup stays unavailable.
 
 ## Private configuration and source import
 

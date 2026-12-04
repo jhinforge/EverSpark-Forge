@@ -117,8 +117,6 @@ const elements = {
   backupJobStatus: $("#backupJobStatus"),
   backupProgressDetail: $("#backupProgressDetail"),
   remotePathsForm: $("#remotePathsForm"),
-  conceptSourcePath: $("#conceptSourcePath"),
-  conceptUploadPath: $("#conceptUploadPath"),
   dataBackupPath: $("#dataBackupPath"),
   restorePointSelect: $("#restorePointSelect"),
   startRestoreButton: $("#startRestoreButton"),
@@ -577,56 +575,47 @@ function renderCloudConfiguration(data) {
   state.cloudConfiguration = data;
   $$("[data-cloud-storage]").forEach((panel) => panel.classList.toggle("hidden", !data.enabled));
   uiText($("#configureCloudButton"), data.enabled ? "Manage cloud configuration" : "Enable cloud storage");
-  uiText($("#cloudConfigurationSummary"), data.enabled ? "Cloud storage is enabled. Model downloads use the selected Forge nodes." : "Import your rclone connections and choose model directories to enable cloud operations.");
+  uiText($("#cloudConfigurationSummary"), data.enabled
+    ? "Cloud storage is enabled. Model downloads use the selected Forge nodes."
+    : "Import an rclone configuration and validate a connection to enable cloud storage.");
   const select = $("#cloudRemoteSelect");
-  const current = select.value;
+  const current = select.value || data.selection?.connection;
   select.replaceChildren();
-  (data.remotes || []).forEach((remote) => {
+  const remotes = (data.remotes || []).filter((remote) => remote.type !== "union");
+  for (const remote of remotes) {
     const option = document.createElement("option");
     option.value = remote.name;
     option.textContent = `${remote.name} (${remote.type})`;
     select.append(option);
-  });
-  if ((data.remotes || []).some((remote) => remote.name === current)) select.value = current;
+  }
+  if (remotes.some((remote) => remote.name === current)) select.value = current;
   $("#rcloneExecutable").value = data.binary || "";
-  $("#cloudDirectoryPicker").classList.toggle("hidden", !data.imported);
-  renderCloudSources();
+  $("#cloudConnectionControls").classList.toggle("hidden", !remotes.length);
+  $("#saveCloudConfiguration").disabled = !remotes.length;
+
+  const browser = $("#cloudBrowseRemote");
+  const active = data.active_remotes || [];
+  const preferred = browser.value || data.selection?.connection;
+  browser.replaceChildren();
+  for (const remote of active) {
+    const option = document.createElement("option");
+    option.value = remote;
+    option.textContent = remote;
+    browser.append(option);
+  }
+  if (active.includes(preferred)) browser.value = preferred;
+  $("#browseCloudRoot").disabled = !active.length;
+  if (data.enabled && !state.pathsLoaded) {
+    for (const field of $$("[data-path-kind]")) {
+      field.value = modelDirectoryPaths(data, field.dataset.pathKind).join("\n");
+    }
+    $("#dataBackupPath").value = data.paths?.backup_remote || "";
+    state.pathsLoaded = true;
+  }
 }
 
-function renderCloudSources() {
-  const selection = state.cloudConfiguration?.selection || {};
-  const container = $("#cloudImageSources");
-  container.replaceChildren();
-  (selection.image_sources || []).forEach((path, index) => {
-    const row = document.createElement("div");
-    const name = document.createElement("span"); name.textContent = path;
-    const type = document.createElement("select");
-    uiAttr(type, "aria-label", "Model type for {path}", {path});
-    for (const [value, label] of [["", "Auto-detect model folders"], ["checkpoint", "Checkpoint"],
-      ["diffusion_model", "Diffusion model"], ["lora", "LoRA"], ["vae", "VAE"]]) {
-      const option = document.createElement("option");
-      option.value = value; uiText(option, label); type.appendChild(option);
-    }
-    type.value = selection.image_source_types?.[path] || "";
-    type.addEventListener("change", () => {
-      selection.image_source_types ||= {};
-      if (type.value) selection.image_source_types[path] = type.value;
-      else delete selection.image_source_types[path];
-    });
-    const remove = document.createElement("button"); remove.type = "button";
-    remove.className = "ghost-button"; uiText(remove, "Remove");
-    remove.addEventListener("click", () => {
-      selection.image_sources.splice(index, 1);
-      if (selection.image_source_types) delete selection.image_source_types[path];
-      renderCloudSources();
-    });
-    row.append(name, type, remove); container.append(row);
-  });
-  $("#cloudConceptSource").textContent = selection.concept_source || "—";
-  $("#clearConceptDirectory").disabled = !selection.concept_source;
-  $("#saveCloudConfiguration").disabled = !selection.image_sources?.length && !selection.concept_source;
-  $("#addImageDirectory").disabled = !state.cloudBrowserPath;
-  $("#setConceptDirectory").disabled = !state.cloudBrowserPath;
+function modelDirectoryPaths(data, kind) {
+  return (kind === "concept_model" ? data.paths?.concept_manual : data.paths?.image_manual?.[kind]) || [];
 }
 
 async function loadCloudConfiguration() {
@@ -656,8 +645,8 @@ async function cloudConfigurationAction(operation) {
   catch (error) { i18n.unbind($("#cloudConfigurationMessage")); $("#cloudConfigurationMessage").textContent = t(error.message); }
   finally {
     controls.forEach((control, index) => { control.disabled = disabled[index]; });
+    $("#saveCloudConfiguration").disabled = !state.cloudConfiguration?.remotes?.some((remote) => remote.type !== "union");
     state.cloudConfigurationBusy = false;
-    renderCloudSources();
   }
 }
 
@@ -667,48 +656,91 @@ async function importCloudConnections(event) {
     const file = $("#rcloneConfigFile").files?.[0];
     if (!file || file.size > 45000) throw new Error(t("Choose a rclone.conf file smaller than 45 KB"));
     const data = await api("/api/storage/config/import", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ content: await file.text() }) });
-    data.selection = { image_sources: [], concept_source: "" };
-    state.cloudBrowserPath = "";
-    $("#cloudBrowserPath").textContent = "";
-    $("#cloudDirectoryList").replaceChildren();
     renderCloudConfiguration(data);
     $("#rcloneConfigFile").value = "";
-    uiText($("#cloudConfigurationMessage"), "Connections imported. Choose your model directories.");
+    uiText($("#cloudConfigurationMessage"), "Connections imported. Choose a connection to validate.");
   });
 }
 
+function renderCloudDirectory(path, directories) {
+  state.cloudBrowserPath = path;
+  $("#cloudBrowserPath").textContent = path;
+  $("#cloudDirectoryUp").disabled = !path || path.endsWith(":");
+  $("#useCloudDirectory").disabled = !path || path.endsWith(":");
+  const list = $("#cloudDirectoryList");
+  list.replaceChildren();
+  for (const name of directories) {
+    const button = document.createElement("button");
+    button.type = "button";
+    button.className = "ghost-button";
+    button.textContent = name;
+    button.addEventListener("click", () => { void browseCloudDirectory(path + (path.endsWith(":") ? "" : "/") + name); });
+    list.append(button);
+  }
+  uiText($("#cloudDirectoryMessage"), path && !directories.length
+    ? (path.endsWith(":") ? "No buckets found." : "No subfolders found.") : "");
+}
+
+let cloudBrowseRequest = 0;
 async function browseCloudDirectory(path) {
-  await cloudConfigurationAction(async () => {
-    const data = await api("/api/storage/config/browse", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ revision: state.cloudConfiguration.revision, path, binary: $("#rcloneExecutable").value.trim() }) });
-    state.cloudBrowserPath = data.path;
-    $("#cloudBrowserPath").textContent = data.path;
-    const list = $("#cloudDirectoryList"); list.replaceChildren();
-    data.directories.forEach((name) => {
-      const button = document.createElement("button"); button.type = "button";
-      button.className = "ghost-button"; button.textContent = name;
-      button.addEventListener("click", () => { void browseCloudDirectory(data.path + (data.path.endsWith(":") ? "" : "/") + name); });
-      list.append(button);
-    });
-    uiText($("#cloudConfigurationMessage"), "Choose a folder or use the current directory.");
-  });
+  const request = ++cloudBrowseRequest;
+  const revision = state.cloudConfiguration.active_revision;
+  uiText($("#cloudDirectoryMessage"), "Loading folders…");
+  try {
+    const data = await api("/api/storage/config/browse", { method: "POST", headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ revision, path, active: true }) });
+    if (request === cloudBrowseRequest && revision === state.cloudConfiguration.active_revision) {
+      renderCloudDirectory(data.path, data.directories);
+    }
+  } catch (error) {
+    if (request === cloudBrowseRequest) {
+      const message = $("#cloudDirectoryMessage");
+      i18n.unbind(message);
+      message.textContent = t(error.message);
+    }
+  }
 }
 
 async function saveCloudConfiguration() {
   await cloudConfigurationAction(async () => {
-    const data = await api("/api/storage/config/save", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ revision: state.cloudConfiguration.revision, ...state.cloudConfiguration.selection, binary: $("#rcloneExecutable").value.trim() }) });
-    renderCloudConfiguration(data);
+    const connection = $("#cloudRemoteSelect").value;
+    const data = await api("/api/storage/config/save", { method: "POST", headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ revision: state.cloudConfiguration.revision, connection, binary: $("#rcloneExecutable").value.trim() }) });
     state.pathsLoaded = false;
-    state.remoteStorage = null;
+    renderCloudConfiguration(data);
+    $("#cloudBrowseRemote").value = connection;
+    cloudBrowseRequest++;
+    renderCloudDirectory(connection + ":", data.buckets || []);
+    clearRemoteModels();
+    uiText(elements.storageSummary, "Configure a model directory or scan your saved directories.");
     $("#cloudConfigurationEditor").classList.add("hidden");
     $("#configureCloudButton").setAttribute("aria-expanded", "false");
     uiText($("#cloudConfigurationMessage"), "Cloud configuration saved and active.");
     showNotice(t("Cloud configuration saved and active."), "success");
-    await Promise.all([loadRemoteStorage(true), loadBackup(), loadRestorePoints()]);
   });
+}
+
+function clearRemoteModels() {
+  if (state.remoteScanTimer) window.clearTimeout(state.remoteScanTimer);
+  state.remoteScanTimer = null;
+  state.remoteStorage = null;
+  for (const kind of ["checkpoint", "diffusion_model", "lora", "vae", "concept_model"]) {
+    fillRemoteSelect(storageSelect(kind), []);
+  }
+  elements.refreshStorageButton.disabled = false;
+  updateStorageButtons();
 }
 
 async function loadRemoteStorage(force = false) {
   if (!state.cloudConfiguration?.enabled) return;
+  const configuration = state.cloudConfiguration;
+  const configured = configuration.paths;
+  if (configured?.explicit_paths && !configured.concept_manual.length &&
+      !Object.values(configured.image_manual).some((paths) => paths.length)) {
+    clearRemoteModels();
+    uiText(elements.storageSummary, "Configure a model directory to scan cloud models.");
+    return;
+  }
   if (state.remoteScanTimer) { window.clearTimeout(state.remoteScanTimer); state.remoteScanTimer = null; }
   try {
     if (force) uiText(elements.storageSummary, "Scanning remote model directories…");
@@ -734,18 +766,14 @@ async function loadRemoteStorage(force = false) {
     fillRemoteSelect(elements.remoteLoraSelect, image.lora || []);
     fillRemoteSelect(elements.remoteVaeSelect, image.vae || []);
     fillRemoteSelect(elements.remoteConceptSelect, data.concept?.models || []);
-    if (!state.pathsLoaded && data.paths) {
-      const configured = data.paths.configured || {};
-      $$("[data-path-kind]").forEach((input) => {
-        const kind = input.dataset.pathKind;
-        input.value = input.dataset.pathField === "source"
-          ? (configured.image_manual?.[kind] || []).join(", ")
-          : (configured.image_upload?.[kind] || "");
-      });
-      elements.conceptSourcePath.value = (configured.concept_manual || []).join(", ");
-      elements.conceptUploadPath.value = configured.concept_upload || "";
-      elements.dataBackupPath.value = configured.backup_remote || "";
-      state.pathsLoaded = true;
+    if (scan.status === "completed" && configured && !configured.explicit_paths && data.paths) {
+      for (const field of $$("[data-path-kind]")) {
+        const kind = field.dataset.pathKind;
+        const previous = modelDirectoryPaths(configuration, kind);
+        if (field.value !== previous.join("\n")) continue;
+        const discovered = kind === "concept_model" ? [] : data.paths.discovered?.[kind] || [];
+        field.value = [...new Set([...previous, ...discovered])].join("\n");
+      }
     }
     if (scan.status !== "running") uiText(elements.storageSummary, data.enabled
       ? "Cloud storage is connected. Downloads use the selected Forge nodes."
@@ -776,25 +804,30 @@ async function loadRemoteStorage(force = false) {
   }
 }
 
-async function saveRemotePaths(event) {
+async function saveCloudPaths(event, paths, saved, refresh) {
   event.preventDefault();
-  const paths = { image_manual: {}, image_upload: {}, concept_manual: [],
-    image_source_types: state.remoteStorage?.paths?.configured?.image_source_types || {},
-    concept_upload: elements.conceptUploadPath.value.trim(),
-    backup_remote: elements.dataBackupPath.value.trim() };
-  const split = (text) => text.split(/[,\n]+/).map((value) => value.trim()).filter(Boolean);
-  $$("[data-path-kind]").forEach((input) => {
-    const kind = input.dataset.pathKind;
-    if (input.dataset.pathField === "source") paths.image_manual[kind] = split(input.value);
-    else if (input.value.trim()) paths.image_upload[kind] = input.value.trim();
-  });
-  paths.concept_manual = split(elements.conceptSourcePath.value);
+  const button = event.submitter || event.currentTarget.querySelector("button[type=submit]");
+  button.disabled = true;
   try {
-    await api("/api/storage/paths", { method: "POST", headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ paths }) });
-    showNotice(t("Remote mappings saved."), "success");
-    await Promise.all([loadRemoteStorage(true), loadBackup(), loadRestorePoints()]);
+    const data = await api("/api/storage/config/paths", { method: "POST",
+      headers: { "Content-Type": "application/json" }, body: JSON.stringify(paths) });
+    state.cloudConfiguration = data;
+    showNotice(t(saved), "success");
+    await refresh();
   } catch (error) { showNotice(error.message); }
+  finally { button.disabled = false; }
+}
+
+function saveRemotePaths(event) {
+  const directories = (value) => value.split(/\r?\n/).map((path) => path.trim()).filter(Boolean);
+  const paths = { image_manual: {}, concept_manual: [] };
+  for (const input of $$("[data-path-kind]")) {
+    const kind = input.dataset.pathKind;
+    if (kind === "concept_model") paths.concept_manual = directories(input.value);
+    else paths.image_manual[kind] = directories(input.value);
+  }
+  return saveCloudPaths(event, paths, "Model directories saved.",
+    () => Promise.all([loadRemoteStorage(true), loadBackup()]));
 }
 
 async function loadBackup() {
@@ -803,9 +836,11 @@ async function loadBackup() {
     const data = await api("/api/backup/resources");
     elements.backupFiles.replaceChildren();
     elements.startBackupButton.disabled = !data.enabled;
-    elements.backupMemory.disabled = !data.enabled || !data.memory;
-    if (data.enabled) uiText(elements.backupSummary,
-      "{count} local files found. Data backup target: {remote}. Character JSON and SQLite are saved together.",
+    elements.backupMemory.disabled = !data.enabled || !data.memory || !data.remote;
+    if (elements.backupMemory.disabled) elements.backupMemory.checked = false;
+    if (data.enabled) uiText(elements.backupSummary, data.remote
+      ? "{count} local files found. Data backup target: {remote}. Character JSON and SQLite are saved together."
+      : "Data backup destination is not configured. Models can still be uploaded to their configured directories.",
       { count: data.files.length, remote: data.remote });
     else uiText(elements.backupSummary, "Enable rclone storage to upload backups.");
     if (data.enabled) {
@@ -816,8 +851,8 @@ async function loadBackup() {
       const checkbox = document.createElement("input");
       checkbox.type = "checkbox";
       checkbox.id = "backupOutputs";
-      checkbox.checked = pending > 0;
-      checkbox.disabled = !outputs.length;
+      checkbox.checked = Boolean(data.remote) && pending > 0;
+      checkbox.disabled = !data.remote || !outputs.length;
       const description = document.createElement("span");
       uiText(description, !outputs.length ? "Outputs folder · no files"
         : pending ? "Outputs folder · {count} files · {size} · {pending} pending"
@@ -848,9 +883,10 @@ async function loadBackup() {
           target.append(option);
         }
         label.append(target);
-      } else if (file.name.startsWith("models/image/")) {
+      } else {
         const hint = document.createElement("span");
-        uiText(hint, "No writable target: set a category upload path above.");
+        uiText(hint, file.name.startsWith("models/") ? "Configure a writable directory for this model type."
+          : "Set a data backup destination first.");
         label.append(hint);
         checkbox.checked = false;
         checkbox.disabled = true;
@@ -3053,28 +3089,22 @@ function bindEvents() {
     $("#configureCloudButton").setAttribute("aria-expanded", String(!collapsed));
   });
   $("#cloudImportForm").addEventListener("submit", importCloudConnections);
-  $("#browseCloudRoot").addEventListener("click", () => { void browseCloudDirectory($("#cloudRemoteSelect").value + ":"); });
+  $("#browseCloudRoot").addEventListener("click", () => { void browseCloudDirectory($("#cloudBrowseRemote").value + ":"); });
   $("#cloudDirectoryUp").addEventListener("click", () => {
-    if (!state.cloudBrowserPath) return;
-    const separator = state.cloudBrowserPath.indexOf(":");
-    const remote = state.cloudBrowserPath.slice(0, separator);
-    const relative = state.cloudBrowserPath.slice(separator + 1);
-    void browseCloudDirectory(remote + ":" + relative.split("/").slice(0, -1).join("/"));
+    const path = state.cloudBrowserPath;
+    const root = path.indexOf(":") + 1;
+    if (path.length > root) void browseCloudDirectory(path.slice(0, Math.max(root, path.lastIndexOf("/"))));
   });
-  $("#cloudRemoteSelect").addEventListener("change", () => {
-    state.cloudBrowserPath = "";
-    $("#cloudBrowserPath").textContent = "";
-    $("#cloudDirectoryList").replaceChildren();
-    renderCloudSources();
+  $("#cloudBrowseRemote").addEventListener("change", () => {
+    cloudBrowseRequest++;
+    renderCloudDirectory("", []);
+    void browseCloudDirectory($("#cloudBrowseRemote").value + ":");
   });
-  $("#addImageDirectory").addEventListener("click", () => {
-    const selection = state.cloudConfiguration.selection;
-    if (state.cloudBrowserPath && !selection.image_sources.includes(state.cloudBrowserPath)) selection.image_sources.push(state.cloudBrowserPath);
-    renderCloudSources();
-  });
-  $("#setConceptDirectory").addEventListener("click", () => {
-    state.cloudConfiguration.selection.concept_source = state.cloudBrowserPath;
-    renderCloudSources();
+  $("#useCloudDirectory").addEventListener("click", () => {
+    const input = $(`[data-path-kind="${$("#cloudPathKind").value}"]`);
+    const path = state.cloudBrowserPath;
+    const paths = input.value.split(/\r?\n/).map((value) => value.trim()).filter(Boolean);
+    if (path && !path.endsWith(":") && !paths.includes(path)) input.value = [...paths, path].join("\n");
   });
   $("#saveCloudConfiguration").addEventListener("click", saveCloudConfiguration);
   elements.refreshStorageButton.addEventListener("click", () => { void loadRemoteStorage(true); });
@@ -3109,6 +3139,10 @@ function bindEvents() {
   elements.retryDirectDownload.addEventListener("click", retryDirectDownload);
   $$(".storage-pull-button").forEach((button) => button.addEventListener("click", () => pullRemoteResource(button)));
   elements.remotePathsForm.addEventListener("submit", saveRemotePaths);
+  $("#backupDestinationForm").addEventListener("submit", (event) => {
+    void saveCloudPaths(event, { backup_remote: elements.dataBackupPath.value.trim() }, "Data backup destination saved.",
+      () => Promise.all([loadBackup(), loadRestorePoints()]));
+  });
   elements.refreshRestoreButton.addEventListener("click", loadRestorePoints);
   elements.startRestoreButton.addEventListener("click", startRestore);
   [elements.remoteCheckpointSelect, elements.remoteDiffusionSelect, elements.remoteLoraSelect, elements.remoteVaeSelect, elements.remoteConceptSelect]

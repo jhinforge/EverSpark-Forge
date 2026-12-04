@@ -54,11 +54,11 @@ class BackupManager:
 
     def _validate(self) -> None:
         self.client.validate()
-        self.paths.backup_root()
 
     def _image_targets(self, kind: str) -> list[str]:
-        explicit = self.paths.read().get("image_upload", {}).get(kind)
-        if explicit:
+        mapping = self.paths.read()
+        explicit = mapping.get("image_upload", {}).get(kind)
+        if explicit and not mapping.get("explicit_paths"):
             return [self.paths.writable(explicit)]
         version = self.paths.path.stat().st_mtime_ns if self.paths.path and self.paths.path.is_file() else 0
         if not self._roots_cache or self._roots_cache[0] < time.monotonic() - 30 or self._roots_cache[1] != version:
@@ -83,8 +83,9 @@ class BackupManager:
             suffix = name.split("/", 3)[3]
             return [f"{root}/{suffix}" for root in self._image_targets(kind)]
         if name.startswith("models/concept/"):
-            return [f"{self.paths.concept_upload_root()}/{name.rsplit('/', 1)[-1]}"]
-        return [f"{self.paths.backup_root()}/{name}"]
+            return [f"{root}/{name.rsplit('/', 1)[-1]}" for root in self.paths.concept_upload_roots()]
+        root = self.paths.backup_root()
+        return [f"{root}/{name}"] if root else []
 
     def _files(self) -> dict[str, Path]:
         result: dict[str, Path] = {}
@@ -118,6 +119,10 @@ class BackupManager:
 
     def _remote_for(self, name: str, targets: dict[str, str] | None = None) -> str:
         options = self._targets(name)
+        if not options:
+            if name.startswith("models/"):
+                raise StorageError(f"Configure a writable directory for {name}")
+            raise StorageError("Set a data backup destination first")
         chosen = (targets or {}).get(name, "")
         if chosen and chosen not in options:
             raise StorageError(f"Upload target is not mapped for {name}")
@@ -168,6 +173,8 @@ class BackupManager:
         data_selected = memory or len(ordinary) < len(selected)
         resolved = {name: self._remote_for(name, targets) for name in ordinary}
         data_remote = self.paths.backup_root()
+        if data_selected and not data_remote:
+            raise StorageError("Set a data backup destination first")
         with self._lock:
             if self._active and self._jobs[self._active]["status"] in {"queued", "running"}:
                 raise StorageError("A backup upload is already running")
@@ -186,9 +193,16 @@ class BackupManager:
 
     def restore_points(self) -> list[dict[str, Any]]:
         self._validate()
-        root = f"{self.paths.backup_root()}/data_sets"
-        manifests = [name for name in self.client.list_files(root, recursive=True, max_depth=2)
-                     if name.endswith("/manifest.json") and len(name.split("/")) == 2]
+        root = self.paths.backup_root()
+        if not root:
+            return []
+        try:
+            names = self.client.list_files(f"{root}/data_sets", recursive=True, max_depth=2)
+        except StorageError as exc:
+            if "not found" not in str(exc).casefold():
+                raise
+            names = []
+        manifests = [name for name in names if name.endswith("/manifest.json") and len(name.split("/")) == 2]
         points = [self.restore_preview(name.split("/", 1)[0]) for name in manifests[:200]]
         return sorted(points, key=lambda item: item["created_at"], reverse=True)[:50]
 
@@ -196,7 +210,10 @@ class BackupManager:
         self._validate()
         if not re.fullmatch(r"[0-9a-f]{32}", batch_id):
             raise StorageError("Invalid restore point")
-        manifest = self.client.read_json(f"{self.paths.backup_root()}/data_sets/{batch_id}/manifest.json")
+        root = self.paths.backup_root()
+        if not root:
+            raise StorageError("Set a data backup destination first")
+        manifest = self.client.read_json(f"{root}/data_sets/{batch_id}/manifest.json")
         files = manifest.get("files")
         if manifest.get("version") != 1 or not isinstance(files, dict) or "memory/everspark.db" not in files:
             raise StorageError("Invalid data set manifest")
