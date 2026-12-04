@@ -7,7 +7,7 @@ const functions = source.slice(source.indexOf('function renderCloudConfiguration
 function node() {
   const classes = new Set();
   return {value:'', disabled:false, textContent:'', children:[], classList:{
-    toggle(key,on){on ? classes.add(key) : classes.delete(key);},
+    toggle(key,on=!classes.has(key)){on ? classes.add(key) : classes.delete(key);return Boolean(on);},
     add(key){classes.add(key);}, contains(key){return classes.has(key);}},
     listeners:{}, setAttribute(key,value){this[key]=value;},
     replaceChildren(){this.children=[];}, append(...children){this.children.push(...children);},
@@ -26,6 +26,36 @@ function setup(data) {
   vm.createContext(context); vm.runInContext(functions,context);
   return {context,nodes,panels,fields,cloudLoads:()=>cloudLoads};
 }
+test('portal event binding opens the rclone import form for an active connection', () => {
+  const html = fs.readFileSync('Archon/Portal/static/index.html', 'utf8');
+  const nodes = new Map([...html.matchAll(/<[^<>]+ id="([^"]+)"[^<>]*>/g)].map(([tag,id]) => {
+    const element = node();
+    if (/class="[^"]*\bhidden\b/.test(tag)) element.classList.add('hidden');
+    return [`#${id}`, element];
+  }));
+  const bootstrap = source.slice(0, source.lastIndexOf('initialize();'));
+  vm.runInNewContext(bootstrap + '\nbindEvents();\nrenderCloudConfiguration({enabled:true});', {
+    document:{
+      querySelector: selector => nodes.get(selector) || null,
+      querySelectorAll: () => [],
+    },
+    localStorage:{getItem: () => 'test-session', setItem(){}},
+    window:{
+      EverSparkI18n:{bind(element, text){element.textContent = text;}},
+      EverSparkNodeConnection:{initialize(){}},
+      EverSparkForgeNodes:{initialize(){}},
+    },
+  });
+  const editor = nodes.get('#cloudConfigurationEditor');
+  const button = nodes.get('#configureCloudButton');
+  assert.equal(button.textContent, 'Manage cloud configuration');
+  assert.equal(editor.classList.contains('hidden'), true);
+  button.listeners.click();
+  assert.equal(editor.classList.contains('hidden'), false);
+  assert.equal(button['aria-expanded'], 'true');
+  assert.equal(typeof nodes.get('#cloudImportForm').listeners.submit, 'function');
+});
+
 test('unconfigured and imported-only storage hides every cloud operation without scanning',async()=>{
   for(const imported of [false,true]) {
     const {context,panels,cloudLoads,nodes} = setup({enabled:false,imported,remotes:[],selection:{image_sources:[],concept_source:''}});
