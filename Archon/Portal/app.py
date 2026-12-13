@@ -32,6 +32,7 @@ from log_manifest import ManifestError, collect_log_status  # noqa: E402
 from Archon.Portal.execution_route import execution_request
 from Archon.Portal.about import build_info
 from Archon.Portal.lora_plugin import LoRAPlugin
+from Archon.Portal.model_uploads import ModelUploads
 from Archon.Vault.windows_credentials import CredentialError
 
 
@@ -128,6 +129,7 @@ class WebUIServer(ThreadingHTTPServer):
         self.lora_plugin = LoRAPlugin(REPO_ROOT)
         from Archon.Vault.storage_config import StorageConfiguration
         self.storage_configuration = StorageConfiguration(REPO_ROOT, self.apply_storage_configuration, guard=self.storage_configuration_guard)
+        self.model_uploads = ModelUploads(self.storage_configuration, self.lora_plugin)
 
     @contextmanager
     def storage_configuration_guard(self):
@@ -421,6 +423,10 @@ class RequestHandler(BaseHTTPRequestHandler):
                     result = plugin.import_lora(action.split("/")[-1], payload)
                 elif action in {"delete/preview", "delete/commit"}:
                     result = plugin.delete_lora(payload, confirm=action == "delete/commit")
+                elif action == "models/settings":
+                    result = self.server.model_uploads.settings(payload)
+                elif action == "models/upload":
+                    result = self.server.model_uploads.start(payload)
                 elif action == "thumbnails/rebuild":
                     result = plugin.rebuild_thumbnails(payload.get("library", "lora"))
                 elif action == "install":
@@ -437,6 +443,10 @@ class RequestHandler(BaseHTTPRequestHandler):
                 result = plugin.status()
             elif action == "config":
                 result = {"config": plugin.config(), "can_pick_directory": sys.platform == "win32"}
+            elif action == "models/settings":
+                result = self.server.model_uploads.settings()
+            elif action == "models/upload":
+                result = self.server.model_uploads.status(query.get("job_id", [""])[0])
             elif action == "credential":
                 result = plugin.credentials()
             elif action == "catalog":
@@ -445,6 +455,7 @@ class RequestHandler(BaseHTTPRequestHandler):
                     "items": plugin.catalog(library),
                     "can_import": library == "lora" and plugin.import_available(),
                     "can_delete": library == "lora" and plugin.deletion_available(),
+                    "can_upload_models": True,
                     **plugin.library_features(),
                 }
             elif action == "import/schema":

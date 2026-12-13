@@ -247,6 +247,27 @@ class LoRAPlugin:
                 return deletion.commit(config, payload.get("id"), payload.get("token"))
             return deletion.preview(config, payload.get("id"))
 
+    def model_upload_source(self, library, note_id, source):
+        if not isinstance(note_id, str) or not 0 < len(note_id) <= 1024:
+            raise ValueError("Choose an existing model note")
+        with self._lock:
+            config = self._catalog_config(library)
+            catalog = self._catalog_module()
+            note = catalog.note_path(config, note_id)
+            if not note or note.suffix.lower() != ".md" or not note.is_file():
+                raise ValueError("Choose an existing model note")
+            if source == "local":
+                if sys.platform != "win32":
+                    raise ValueError("The local model file picker is available on Windows")
+                return note, None, None, None
+            fields, _ = catalog.read_note(note)
+            link = fields.get("download_url")
+            if not isinstance(link, str) or not link:
+                raise ValueError("This note needs a Civitai model page URL")
+            downloader = importlib.import_module(f"{catalog.__package__}.model_download").download
+            key = WindowsCredentialStore(CREDENTIAL_TARGET).get() if sys.platform == "win32" else None
+            return note, link, config["temp_dir"], lambda url, temp: downloader(url, temp, key or "")
+
     def media(self, note_id, kind, library="lora"):
         if library == "checkpoints" and not self.library_features()["checkpoints"]:
             raise FileNotFoundError("Checkpoints library is unavailable")
@@ -274,7 +295,16 @@ class LoRAPlugin:
     def pick_directory():
         if sys.platform != "win32":
             return ""
-        # Portable Python does not bundle Tk. Use the installed Windows folder dialog.
+        return LoRAPlugin._pick_windows_path(model=False)
+
+    @staticmethod
+    def pick_model_file():
+        selected = LoRAPlugin._pick_windows_path(model=True)
+        return Path(selected) if selected else None
+
+    @staticmethod
+    def _pick_windows_path(*, model):
+        # Portable Python does not bundle Tk. Use the installed Windows dialog.
         powershell = Path(os.environ.get("SystemRoot", r"C:\Windows")) / "System32/WindowsPowerShell/v1.0/powershell.exe"
         script = """
 [Console]::OutputEncoding = New-Object System.Text.UTF8Encoding($false)
@@ -290,6 +320,16 @@ try {
   if ($dialog.ShowDialog($owner) -eq 'OK') { [Console]::WriteLine($dialog.SelectedPath) }
 } finally { $dialog.Dispose(); $owner.Dispose() }
 """
+        if model:
+            script = script.replace(
+                "System.Windows.Forms.FolderBrowserDialog",
+                "System.Windows.Forms.OpenFileDialog",
+            ).replace(
+                "$dialog.Description = 'EverSpark Forge - Image Model Manager'",
+                "$dialog.Title = 'EverSpark Forge - model weights'\n"
+                "$dialog.Filter = 'Model weights (*.safetensors;*.ckpt)|*.safetensors;*.ckpt'\n"
+                "$dialog.CheckFileExists = $true",
+            ).replace("$dialog.SelectedPath", "$dialog.FileName")
         result = subprocess.run(
             [str(powershell), "-NoProfile", "-NoLogo", "-NonInteractive", "-STA", "-Command", script],
             capture_output=True, timeout=180, check=True, encoding="utf-8",
