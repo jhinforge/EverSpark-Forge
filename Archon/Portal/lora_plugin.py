@@ -264,9 +264,14 @@ class LoRAPlugin:
             link = fields.get("download_url")
             if not isinstance(link, str) or not link:
                 raise ValueError("This note needs a Civitai model page URL")
-            downloader = importlib.import_module(f"{catalog.__package__}.model_download").download
+            module = importlib.import_module(f"{catalog.__package__}.model_download")
             key = WindowsCredentialStore(CREDENTIAL_TARGET).get() if sys.platform == "win32" else None
-            return note, link, config["temp_dir"], lambda url, temp: downloader(url, temp, key or "")
+
+            def download(url, temp, progress):
+                detailed = getattr(module, "download_with_progress", None)
+                return detailed(url, temp, key or "", progress) if detailed else module.download(url, temp, key or "")
+
+            return note, link, config["temp_dir"], download
 
     def media(self, note_id, kind, library="lora"):
         if library == "checkpoints" and not self.library_features()["checkpoints"]:

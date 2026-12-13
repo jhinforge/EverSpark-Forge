@@ -2,6 +2,7 @@
 import hashlib
 import json
 import logging
+import math
 import subprocess
 import sys
 import threading
@@ -85,7 +86,10 @@ class ModelUploads:
             while len(self.jobs) >= 32:
                 del self.jobs[next(iter(self.jobs))]
             job_id = uuid.uuid4().hex
-            self.jobs[job_id] = {"job_id": job_id, "stage": "choosing" if source == "local" else "downloading"}
+            self.jobs[job_id] = {
+                "job_id": job_id, "stage": "choosing" if source == "local" else "downloading",
+                "remote": target.split(":", 1)[0],
+            }
             threading.Thread(
                 target=self._work, args=(job_id, config, binary, target, note, link, temp, downloader),
                 daemon=True, name="model-upload",
@@ -100,12 +104,22 @@ class ModelUploads:
 
     def _update(self, job_id, stage, **details):
         with self.lock:
-            self.jobs[job_id].update(stage=stage, **details)
+            job = self.jobs[job_id]
+            if stage != job["stage"]:
+                job.pop("progress", None)
+            job.update(stage=stage, **details)
+
+    def _progress(self, job_id, stage, transferred, total, rate):
+        self._update(job_id, stage, progress={
+            "bytes": transferred, "total_bytes": total, "bytes_per_second": rate,
+        })
 
     def _work(self, job_id, config, binary, target, note, link, temp, downloader):
         try:
             if downloader:
-                path, sha256 = downloader(link, temp)
+                path, sha256 = downloader(
+                    link, temp, lambda *progress: self._progress(job_id, "downloading", *progress),
+                )
             else:
                 path = self.plugin.pick_model_file()
                 if path is None:
@@ -117,14 +131,19 @@ class ModelUploads:
                 raise ValueError("Choose a non-empty .safetensors or .ckpt file")
             destination = f"{target}/{note.stem}{suffix}"
             self._update(job_id, "uploading")
-            self._transfer(binary, config, path, destination, sha256,
-                           lambda: self._update(job_id, "verifying"))
+            self._transfer(
+                binary, config, path, destination, sha256,
+                lambda: self._update(job_id, "verifying"),
+                lambda *progress: self._progress(job_id, "uploading", *progress),
+            )
             result = {"destination": destination}
             if downloader:
+                self._update(job_id, "cleaning")
                 try:
-                    path.unlink()
+                    path.unlink(missing_ok=True)
+                    result["cleanup"] = "done"
                 except OSError:
-                    result["cleanup_pending"] = True
+                    result.update(cleanup="failed", cleanup_pending=True)
             self._update(job_id, "done", **result)
         except (ValueError, CredentialError) as exc:
             self._update(job_id, "failed", error=str(exc))
@@ -135,21 +154,43 @@ class ModelUploads:
             self._update(job_id, "failed", error="Model upload stopped unexpectedly")
 
     @staticmethod
-    def _rclone(binary, config, args):
-        result = subprocess.run(
-            [binary, *args, "--config", str(config), "--contimeout", "15s",
-             "--timeout", "2m", "--retries", "2"],
-            stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, encoding="utf-8",
-            errors="replace", creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
-        )
-        return result
+    def _rclone(binary, config, args, progress=None):
+        command = [binary, *args, "--config", str(config), "--contimeout", "15s",
+                   "--timeout", "2m", "--retries", "2"]
+        options = {
+            "encoding": "utf-8", "errors": "replace",
+            "creationflags": getattr(subprocess, "CREATE_NO_WINDOW", 0),
+        }
+        if progress is None:
+            return subprocess.run(command, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, **options)
+        command.extend(["--use-json-log", "--stats", "500ms", "--stats-log-level", "NOTICE"])
+        with subprocess.Popen(command, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, **options) as process:
+            for line in process.stderr:
+                try:
+                    stats = json.loads(line).get("stats")
+                    if not stats:
+                        continue
+                    current = next(iter(stats.get("transferring") or []), stats)
+                    transferred = max(0, int(current["bytes"]))
+                    speed = float(current.get("speed") or stats.get("speed") or 0)
+                except (ValueError, TypeError, AttributeError, KeyError, OverflowError):
+                    continue
+                progress(transferred, speed if math.isfinite(speed) and speed > 0 else 0)
+            return subprocess.CompletedProcess(command, process.wait())
 
     @classmethod
-    def _transfer(cls, binary, config, path, destination, sha256, verifying):
+    def _transfer(cls, binary, config, path, destination, sha256, verifying, progress=None):
         original = path.stat()
         with path.open("rb") as stream:
             sha256 = sha256 or hashlib.file_digest(stream, "sha256").hexdigest()
-        copied = cls._rclone(binary, config, ["copyto", str(path), destination, "--ignore-existing"])
+        args = ["copyto", str(path), destination, "--ignore-existing"]
+        if progress is None:
+            copied = cls._rclone(binary, config, args)
+        else:
+            copied = cls._rclone(
+                binary, config, args,
+                lambda count, speed: progress(min(count, original.st_size), original.st_size, speed),
+            )
         if copied.returncode:
             raise ValueError("Model upload failed. Check the destination and credentials, and make sure a different file does not already exist there.")
         verifying()

@@ -59,6 +59,7 @@ class ModelUploadTests(unittest.TestCase):
         with patch.object(self.uploads, "_transfer") as transfer:
             result = run()
             self.assertEqual(result["destination"], "e2:archive/checkpoints/模型 V2.safetensors")
+            self.assertEqual(result["cleanup"], "done")
             self.assertEqual(transfer.call_args.args[:5], ("rclone", self.config, weights, result["destination"], "digest"))
             self.assertFalse(weights.exists())
 
@@ -75,3 +76,17 @@ class ModelUploadTests(unittest.TestCase):
             self.uploads._transfer("rclone", self.config, source, str(target), None, lambda: None)
         self.assertEqual(target.read_bytes(), b"weights")
         self.assertEqual(source.read_bytes(), b"changed")
+
+    @unittest.skipUnless(shutil.which("rclone"), "rclone is required for this integration test")
+    def test_rclone_reports_bytes_during_a_throttled_transfer(self):
+        source = self.root / "local.safetensors"
+        target = self.root / "archive" / "model.safetensors"
+        source.write_bytes(b"x" * 1024 * 1024)
+        updates = []
+        completed = self.uploads._rclone(
+            "rclone", self.config, ["copyto", str(source), str(target), "--bwlimit", "512k"],
+            lambda count, speed: updates.append((count, speed)),
+        )
+        self.assertEqual(completed.returncode, 0)
+        self.assertTrue(any(0 < count < source.stat().st_size and rate > 0 for count, rate in updates), updates)
+        self.assertEqual(target.stat().st_size, source.stat().st_size)
