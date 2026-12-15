@@ -3,11 +3,12 @@ import hashlib
 import json
 import logging
 import math
+import os
 import subprocess
 import sys
 import threading
 import uuid
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 
 from Archon.Vault.import_config import _atomic_write
 from Archon.Vault.storage_config import parse_rclone
@@ -71,6 +72,51 @@ class ModelUploads:
                 _atomic_write(self.settings_file, json.dumps(targets, ensure_ascii=False).encode("utf-8"))
             remotes = [name for name in parser.sections() if parser.get(name, "type") not in {"union", "local", "alias"}] if parser else []
             return {"targets": targets, "remotes": remotes, "can_pick_file": sys.platform == "win32"}
+
+    def missing_lora_notes(self):
+        notes_dir = self.plugin.config().get("notes_dir")
+        if not notes_dir or not Path(notes_dir).is_dir():
+            raise ValueError("Configure an accessible LoRA notes directory first")
+        with self.lock, self.storage.lock:
+            config, parser = self._active()
+            target = self._target(self._targets().get("lora", ""), parser)
+            binary = self.storage.executable("")
+
+        try:
+            result = self._rclone(
+                binary, config, ["lsjson", target, "--recursive", "--files-only", "--no-mimetype", "--no-modtime"],
+                command_timeout=60,
+            )
+        except (OSError, subprocess.TimeoutExpired):
+            raise ValueError("Could not list the LoRA upload directory. Check the cloud connection and try again.") from None
+        if result.returncode:
+            raise ValueError("Could not list the LoRA upload directory. Check the connection and directory.")
+        try:
+            entries = json.loads(result.stdout)
+            if not isinstance(entries, list):
+                raise ValueError()
+            models = sorted(
+                (PurePosixPath(entry["Path"]) for entry in entries if not entry["IsDir"]
+                 and PurePosixPath(entry["Path"]).suffix.lower() in MODEL_SUFFIXES),
+                key=lambda path: (path.as_posix().casefold(), path.as_posix()),
+            )
+        except (ValueError, KeyError, TypeError):
+            raise ValueError("Invalid model listing from rclone") from None
+
+        def raise_scan_error(error):
+            raise error
+
+        try:
+            local = {
+                path.stem.lower()
+                for _, _, files in os.walk(notes_dir, onerror=raise_scan_error)
+                for path in map(Path, files)
+                if path.suffix.lower() == ".md"
+            }
+        except OSError:
+            raise ValueError("Could not scan the local LoRA notes directory") from None
+        missing = [path.as_posix() for path in models if path.stem.lower() not in local]
+        return {"target": target, "total": len(models), "matched": len(models) - len(missing), "missing": missing}
 
     def start(self, payload):
         library, note_id, source = (payload.get(key) for key in ("library", "id", "source"))
@@ -154,7 +200,7 @@ class ModelUploads:
             self._update(job_id, "failed", error="Model upload stopped unexpectedly")
 
     @staticmethod
-    def _rclone(binary, config, args, progress=None):
+    def _rclone(binary, config, args, progress=None, *, command_timeout=None):
         command = [binary, *args, "--config", str(config), "--contimeout", "15s",
                    "--timeout", "2m", "--retries", "2"]
         options = {
@@ -162,7 +208,8 @@ class ModelUploads:
             "creationflags": getattr(subprocess, "CREATE_NO_WINDOW", 0),
         }
         if progress is None:
-            return subprocess.run(command, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, **options)
+            return subprocess.run(command, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
+                                  timeout=command_timeout, **options)
         command.extend(["--use-json-log", "--stats", "500ms", "--stats-log-level", "NOTICE"])
         with subprocess.Popen(command, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, **options) as process:
             for line in process.stderr:

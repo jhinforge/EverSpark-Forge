@@ -1,9 +1,11 @@
 import hashlib
+import json
 import shutil
 import tempfile
 import time
 import unittest
 from pathlib import Path
+from subprocess import CompletedProcess
 from unittest.mock import Mock, patch
 
 from Archon.Portal.model_uploads import ModelUploads
@@ -62,6 +64,39 @@ class ModelUploadTests(unittest.TestCase):
             self.assertEqual(result["cleanup"], "done")
             self.assertEqual(transfer.call_args.args[:5], ("rclone", self.config, weights, result["destination"], "digest"))
             self.assertFalse(weights.exists())
+
+    def test_checks_missing_lora_notes_by_filename_only(self):
+        self.uploads.settings({"lora": "r2:bucket/loras", "checkpoints": "e2:archive/checkpoints"})
+        notes = self.root / "notes"
+        category = notes / "Category"
+        category.mkdir(parents=True)
+        (category / "A.Model.MD").touch()
+        (category / "b-c.md").write_bytes(b"\xffnot a readable note")
+        (category / "only_here.md").touch()
+        (category / "folder.md").mkdir()
+        self.plugin.config.return_value = {"notes_dir": str(notes)}
+        cloud = [
+            {"Path": "nested/a.model.safetensors", "IsDir": False},
+            {"Path": "B-C.ckpt", "IsDir": False},
+            {"Path": "b_c.safetensors", "IsDir": False},
+            {"Path": "nested/folder.safetensors", "IsDir": False},
+            {"Path": "preview.png", "IsDir": False},
+        ]
+        with patch.object(self.uploads, "_rclone", return_value=CompletedProcess([], 0, json.dumps(cloud))) as rclone:
+            result = self.uploads.missing_lora_notes()
+        binary, config, args = rclone.call_args.args
+        self.assertEqual((binary, config, args[:2]), ("rclone", self.config, ["lsjson", "r2:bucket/loras"]))
+        self.assertEqual(result, {"target": "r2:bucket/loras", "total": 4, "matched": 2,
+                                  "missing": ["b_c.safetensors", "nested/folder.safetensors"]})
+        self.assertEqual((category / "b-c.md").read_bytes(), b"\xffnot a readable note")
+        self.assertEqual((category / "A.Model.MD").stat().st_size, 0)
+
+    def test_failed_cloud_scan_does_not_report_an_empty_result(self):
+        self.uploads.settings({"lora": "r2:bucket/loras", "checkpoints": ""})
+        self.plugin.config.return_value = {"notes_dir": str(self.root)}
+        with patch.object(self.uploads, "_rclone", return_value=CompletedProcess([], 1, "[]")):
+            with self.assertRaisesRegex(ValueError, "Could not list"):
+                self.uploads.missing_lora_notes()
 
     @unittest.skipUnless(shutil.which("rclone"), "rclone is required for this integration test")
     def test_actual_transfer_checks_integrity_and_does_not_overwrite(self):

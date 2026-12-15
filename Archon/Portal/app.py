@@ -447,6 +447,8 @@ class RequestHandler(BaseHTTPRequestHandler):
                 result = self.server.model_uploads.settings()
             elif action == "models/upload":
                 result = self.server.model_uploads.status(query.get("job_id", [""])[0])
+            elif action == "models/missing-notes":
+                result = self.server.model_uploads.missing_lora_notes()
             elif action == "credential":
                 result = plugin.credentials()
             elif action == "catalog":
@@ -456,6 +458,7 @@ class RequestHandler(BaseHTTPRequestHandler):
                     "can_import": library == "lora" and plugin.import_available(),
                     "can_delete": library == "lora" and plugin.deletion_available(),
                     "can_upload_models": True,
+                    "can_check_missing_lora_notes": library == "lora",
                     **plugin.library_features(),
                 }
             elif action == "import/schema":
